@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Surveillance UI V3 - Editorial & Tracking</title>
+    <style>
+        /* 外围保持暗黑，衬托中间 4:3 的白色画板 */
+        body {
+            background-color: #050505;
+            color: #ff3333;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            user-select: none;
+        }
+
+        .container {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        /* 强制 4:3 比例的画板 (800x600) */
+        .workspace {
+            position: relative;
+            width: 800px; 
+            height: 600px;
+            border: 1px solid #444;
+            background-color: #FFFFFF; /* 画板底色改为白色 */
+            overflow: hidden;
+            cursor: crosshair;
+            box-shadow: 0 0 30px rgba(0,0,0,0.8);
+        }
+
+        canvas {
+            display: block;
+        }
+
+        .ui-header {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            font-size: 10px;
+            padding: 5px 0;
+            border-bottom: 1px solid #222;
+            margin-bottom: 5px;
+        }
+
+        .status-bar {
+            width: 800px;
+            margin-top: 15px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 12px;
+            letter-spacing: 2px;
+        }
+
+        .upload-btn {
+            border: 1px solid #ff3333;
+            padding: 5px 15px;
+            background: transparent;
+            color: #ff3333;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 12px;
+        }
+
+        .upload-btn:hover {
+            background: #ff3333;
+            color: #000;
+        }
+
+        #fileInput { display: none; }
+
+        .blinking-rec {
+            animation: blink 1.5s infinite;
+        }
+
+        @keyframes blink {
+            0% { opacity: 1; }
+            50% { opacity: 0; }
+            100% { opacity: 1; }
+        }
+
+        .placeholder-text {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #999;
+            pointer-events: none;
+            letter-spacing: 2px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <div class="ui-header">
+            <span>ANALYSIS_RATIO: 4:3</span>
+            <span>AUTO_EVASION_SYSTEM: ON</span>
+            <span>CAM_01_INPUT</span>
+        </div>
+
+        <div class="workspace" id="canvasWrapper">
+            <canvas id="monitorCanvas" width="800" height="600"></canvas>
+            <div class="placeholder-text" id="placeholder">[ WAITING FOR IMAGE UPLOAD ]</div>
+        </div>
+        
+        <div class="status-bar">
+            <div>
+                <input type="file" id="fileInput" accept="image/*">
+                <button class="upload-btn" onclick="document.getElementById('fileInput').click()">[ LOAD_IMAGE ]</button>
+            </div>
+            <span class="blinking-rec">● LIVE FEED // REC</span>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('monitorCanvas');
+        const ctx = canvas.getContext('2d');
+        const fileInput = document.getElementById('fileInput');
+        const placeholder = document.getElementById('placeholder');
+
+        let img = new Image();
+        let imgLoaded = false;
+        
+        // 存储图片在画布上的实际绘制尺寸和位置
+        let drawX = 0, drawY = 0, drawW = 0, drawH = 0;
+
+        const config = {
+            targetSize: 80,       
+            magSize: 220,         
+            zoomLevel: 2.5,       
+            color: '#ff3333',     
+            lineWidth: 1.5,
+            margin: 30            // 放大镜距离边缘的安全距离
+        };
+
+        fileInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                img.onload = function() {
+                    imgLoaded = true;
+                    placeholder.style.display = 'none';
+                    calculateImageBounds();
+                    drawBaseImage(); 
+                }
+                img.src = event.target.result;
+            }
+            reader.readAsDataURL(file);
+        });
+
+        // 计算图片等比例缩放并居中的逻辑 (包含留白)
+        function calculateImageBounds() {
+            // 获取缩放比例，取最小的那个以保证图片完整显示 (object-fit: contain)
+            const scale = Math.min(canvas.width / img.width, canvas.height / img.height);
+            drawW = img.width * scale;
+            drawH = img.height * scale;
+            drawX = (canvas.width - drawW) / 2;
+            drawY = (canvas.height - drawH) / 2;
+        }
+
+        function drawBaseImage() {
+            if (!imgLoaded) return;
+            
+            // 1. 填充纯白色背景（留白部分）
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // 2. 绘制居中的图片
+            ctx.drawImage(img, drawX, drawY, drawW, drawH);
+        }
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (!imgLoaded) return;
+
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            drawBaseImage(); 
+
+            // --- 智能避让逻辑：计算放大镜位置 ---
+            // 判断鼠标在屏幕的哪个象限，把放大镜放到对角线位置
+            let mx, my;
+            if (mouseX < canvas.width / 2) {
+                mx = canvas.width - config.magSize - config.margin; // 鼠标在左，放大镜放右
+            } else {
+                mx = config.margin; // 鼠标在右，放大镜放左
+            }
+
+            if (mouseY < canvas.height / 2) {
+                my = canvas.height - config.magSize - config.margin; // 鼠标在上，放大镜放下
+            } else {
+                my = config.margin; // 鼠标在下，放大镜放上
+            }
+
+            // --- 绘制追踪准星 ---
+            const tx = mouseX - config.targetSize / 2;
+            const ty = mouseY - config.targetSize / 2;
+            
+            ctx.strokeStyle = config.color;
+            ctx.lineWidth = config.lineWidth;
+
+            // 绘制虚线连接
+            ctx.beginPath();
+            ctx.setLineDash([4, 4]);
+            ctx.moveTo(mouseX, mouseY);
+            // 连线到放大镜的中心点
+            ctx.lineTo(mx + config.magSize / 2, my + config.magSize / 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // 绘制追踪框
+            ctx.strokeRect(tx, ty, config.targetSize, config.targetSize);
+
+            // --- 绘制放大镜画面 ---
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(mx, my, config.magSize, config.magSize);
+            ctx.clip(); // 限制后续绘制都在这个正方形里
+
+            // 放大镜底层也铺满白色
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(mx, my, config.magSize, config.magSize);
+
+            // 精确计算放大后的图片位置
+            const magDrawW = drawW * config.zoomLevel;
+            const magDrawH = drawH * config.zoomLevel;
+            const magDrawX = mx + config.magSize / 2 - (mouseX - drawX) * config.zoomLevel;
+            const magDrawY = my + config.magSize / 2 - (mouseY - drawY) * config.zoomLevel;
+
+            // 在放大镜里绘制图片
+            ctx.drawImage(img, magDrawX, magDrawY, magDrawW, magDrawH);
+            ctx.restore();
+
+            // --- 放大镜外框装饰 ---
+            ctx.strokeRect(mx, my, config.magSize, config.magSize);
+            
+            // 左上角和右上角的修饰角标
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(mx, my + 15); ctx.lineTo(mx, my); ctx.lineTo(mx + 15, my);
+            ctx.moveTo(mx + config.magSize - 15, my); ctx.lineTo(mx + config.magSize, my); ctx.lineTo(mx + config.magSize, my + 15);
+            ctx.stroke();
+
+            // 写入坐标数据
+            ctx.fillStyle = config.color;
+            ctx.font = '11px Courier New';
+            // 添加一点半透明黑色背景让红字在白底/黑图上都清晰
+            ctx.fillStyle = 'rgba(0,0,0,0.7)';
+            ctx.fillRect(mx + 4, my + 4, 100, 35);
+            ctx.fillRect(mx + 4, my + config.magSize - 20, 90, 16);
+            
+            ctx.fillStyle = config.color;
+            ctx.fillText(`X: ${Math.round(mouseX)}`, mx + 8, my + 16);
+            ctx.fillText(`Y: ${Math.round(mouseY)}`, mx + 8, my + 30);
+            ctx.fillText(`ZOOM: 2.5X`, mx + 8, my + config.magSize - 8);
+        });
+
+        canvas.addEventListener('mouseleave', () => {
+            drawBaseImage();
+        });
+    </script>
+</body>
+</html>
